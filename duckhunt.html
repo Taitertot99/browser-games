@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Duck Hunt</title>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;touch-action:none}
+#c{display:block;position:absolute;top:0;left:0;touch-action:none}
+#hud{
+  position:absolute;top:0;left:0;right:0;
+  display:flex;justify-content:space-between;align-items:center;
+  padding:10px 14px;
+  font-family:'Press Start 2P',monospace;font-size:9px;
+  color:#fff8e1;text-shadow:2px 2px 0 #000;
+  pointer-events:none;z-index:10;
+}
+#hud-bottom{
+  position:absolute;bottom:0;left:0;right:0;
+  padding:10px 14px;
+  font-family:'Press Start 2P',monospace;font-size:9px;
+  color:#fff8e1;text-shadow:2px 2px 0 #000;
+  pointer-events:none;z-index:10;
+  display:flex;justify-content:space-between;align-items:flex-end;
+}
+.bullet{
+  display:inline-block;width:7px;height:18px;
+  background:linear-gradient(180deg,#f5e642,#d4a017);
+  border:1.5px solid #8b6914;border-radius:3px 3px 1px 1px;
+  margin-right:5px;vertical-align:middle;
+  box-shadow:1px 1px 0 #000;
+}
+.bullet.empty{background:#222;border-color:#444;box-shadow:none}
+.screen{
+  position:absolute;top:0;left:0;right:0;bottom:0;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-family:'Press Start 2P',monospace;color:#fff8e1;
+  text-shadow:2px 2px 0 #000;z-index:20;
+  background:rgba(0,0,10,0.78);
+  transition:opacity 0.3s;
+}
+.screen.hidden{display:none}
+.title{
+  font-size:clamp(22px,7vw,36px);color:#f39c12;
+  text-shadow:3px 3px 0 #7d3600,-1px -1px 0 #000;
+  margin-bottom:12px;text-align:center;line-height:1.5;
+}
+.sub{font-size:clamp(8px,2.5vw,11px);color:#a8e063;margin-bottom:26px;text-align:center;line-height:1.8}
+.pulse{animation:pulse 1s ease-in-out infinite;font-size:clamp(8px,2.5vw,11px);color:#f39c12}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.25}}
+.btn{
+  font-family:'Press Start 2P',monospace;font-size:clamp(10px,3vw,14px);
+  padding:14px 22px;background:#f39c12;color:#000;
+  border:3px solid #000;cursor:pointer;
+  box-shadow:4px 4px 0 #000;margin-top:18px;
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent;
+}
+.btn:active{transform:translate(2px,2px);box-shadow:2px 2px 0 #000}
+.srow{font-size:clamp(8px,2.5vw,10px);margin:7px 0;color:#fff8e1}
+.srow span{color:#a8e063}
+#combo-txt{font-size:9px;min-height:16px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div id="hud-round">RND 1</div>
+  <div id="hud-score">0</div>
+  <div id="hud-hi">HI:0</div>
+</div>
+<div id="hud-bottom">
+  <div id="ammo-disp"></div>
+  <div id="combo-txt"></div>
+</div>
+
+<div class="screen" id="scr-start">
+  <div class="title">DUCK<br>HUNT</div>
+  <canvas id="title-duck" width="130" height="90" style="margin-bottom:14px"></canvas>
+  <div class="sub">SHOOT 6 OF 10 DUCKS<br>TO CLEAR EACH ROUND</div>
+  <div class="pulse">— TAP TO START —</div>
+</div>
+
+<div class="screen hidden" id="scr-round">
+  <div class="title" id="rnd-title">ROUND CLEAR!</div>
+  <div class="srow">DUCKS HIT: <span id="rnd-hits">0</span>/10</div>
+  <div class="srow">ACCURACY: <span id="rnd-acc">0</span>%</div>
+  <div class="srow">SCORE: <span id="rnd-score">0</span></div>
+  <div class="pulse" id="rnd-tap" style="margin-top:20px">TAP TO CONTINUE</div>
+</div>
+
+<div class="screen hidden" id="scr-over">
+  <div class="title" style="color:#e74c3c">GAME<br>OVER</div>
+  <div class="srow">FINAL SCORE: <span id="over-score">0</span></div>
+  <div class="srow">HIGH SCORE: <span id="over-hi">0</span></div>
+  <button class="btn" id="btn-over">PLAY AGAIN</button>
+</div>
+
+<div class="screen hidden" id="scr-win">
+  <div class="title" style="color:#a8e063">YOU WIN!</div>
+  <div class="srow">FINAL SCORE: <span id="win-score">0</span></div>
+  <div class="srow">HIGH SCORE: <span id="win-hi">0</span></div>
+  <button class="btn" id="btn-win">PLAY AGAIN</button>
+</div>
+
+<script>
+// ── Canvas ──────────────────────────────────────────────────────────────────
+const CV = document.getElementById('c');
+const ctx = CV.getContext('2d');
+let W, H;
+function resize(){
+  W = CV.width  = window.innerWidth;
+  H = CV.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ── Audio ────────────────────────────────────────────────────────────────────
+let AC;
+function initAC(){ if(!AC) AC = new (window.AudioContext||window.webkitAudioContext)(); }
+
+function noise(dur, vol=0.6, decay=0.06){
+  if(!AC) return;
+  const buf = AC.createBuffer(1, AC.sampleRate*dur, AC.sampleRate);
+  const d = buf.getChannelData(0);
+  for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.exp(-i/(AC.sampleRate*decay));
+  const s = AC.createBufferSource(); s.buffer=buf;
+  const g = AC.createGain(); g.gain.value=vol;
+  s.connect(g); g.connect(AC.destination); s.start();
+}
+
+function tone(freq, type, dur, vol=0.25, t0=0, freqEnd=null){
+  if(!AC) return;
+  const o = AC.createOscillator();
+  const g = AC.createGain();
+  o.type=type; o.frequency.value=freq;
+  if(freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd, AC.currentTime+t0+dur);
+  g.gain.setValueAtTime(vol, AC.currentTime+t0);
+  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime+t0+dur);
+  o.connect(g); g.connect(AC.destination);
+  o.start(AC.currentTime+t0); o.stop(AC.currentTime+t0+dur);
+}
+
+const snd = {
+  shoot(){ noise(0.14,0.7,0.045); },
+  hit(){   noise(0.08,0.4,0.025); },
+  miss(){  tone(120,'square',0.08,0.08); },
+  quack(p=1){ tone(420*p,'sawtooth',0.18,0.28,0,200*p); },
+  clear(){
+    [523,659,784,1047].forEach((f,i)=>tone(f,'square',0.11,0.18,i*0.14));
+  },
+  fail(){
+    [380,320,260,210].forEach((f,i)=>tone(f,'sawtooth',0.16,0.18,i*0.18));
+  },
+  win(){
+    [523,659,784,1047,1319,1568].forEach((f,i)=>tone(f,'square',0.13,0.2,i*0.12));
+  }
+};
+
+// ── Constants ────────────────────────────────────────────────────────────────
+const TOTAL_ROUNDS = 5;
+const DUCKS_PER_ROUND = 10;
+const PASS_THRESH = 6;
+const HIT_R = 46;
+const AMMO_MAX = 3;
+
+// Duck type definitions
+const DTYPES = [
+  { id:'mallard', body:'#3cb34a', head:'#1e7a30', wing:'#0d4a1a', beak:'#e8a000',
+    pts:10, spd:115, wt:60, erratic:false },
+  { id:'teal',    body:'#2980b9', head:'#1a4f7a', wing:'#0d2e4d', beak:'#e8c000',
+    pts:25, spd:200, wt:30, erratic:false },
+  { id:'golden',  body:'#f1c40f', head:'#e67e00', wing:'#b8860b', beak:'#fff',
+    pts:100, spd:270, wt:10, erratic:true },
+];
+
+// ── Game state ────────────────────────────────────────────────────────────────
+let GS = 'start'; // start | playing | round_end | game_over | win
+let round, score, hiScore, combo, maxCombo, ammo, reloadT;
+let ducks, parts, clouds, reticles;
+let spawnT, spawnIvl;
+let ducksSpawned, ducksHit, shotsFired;
+let roundPassed;
+let shakeT = 0;
+
+hiScore = parseInt(localStorage.getItem('dh2_hi')||'0');
+
+// ── Utility ───────────────────────────────────────────────────────────────────
+function rnd(a,b){ return a+(b-a)*Math.random(); }
+function clamp(v,lo,hi){ return Math.max(lo,Math.min(hi,v)); }
+
+// ── Clouds ────────────────────────────────────────────────────────────────────
+function mkClouds(){
+  clouds=[];
+  for(let i=0;i<6;i++) clouds.push({
+    x:rnd(0,W), y:rnd(H*0.04,H*0.32),
+    r:rnd(20,45), spd:rnd(8,18), a:rnd(0.07,0.18)
+  });
+}
+
+// ── Duck factory ──────────────────────────────────────────────────────────────
+function spawnDuck(){
+  if(ducksSpawned>=DUCKS_PER_ROUND) return;
+  // pick type by weight
+  let roll=Math.random()*100, acc=0, type=DTYPES[0];
+  for(const t of DTYPES){ acc+=t.wt; if(roll<acc){type=t;break;} }
+
+  const fromL = Math.random()<0.5;
+  const skyT = H*0.07, skyB = H*0.62;
+  const sy = rnd(skyT, skyB);
+  const spd = type.spd * (1+(round-1)*0.18) * rnd(0.85,1.15);
+  const amp  = rnd(28,75);
+  const freq = rnd(1.2,2.8);
+  const phase= rnd(0,Math.PI*2);
+  const pat  = Math.random()<0.45?'arc':'sine';
+  const aDir = Math.random()<0.5?1:-1;
+
+  ducks.push({
+    type, x: fromL?-65:W+65, y:sy,
+    sx: fromL?-65:W+65, sy,
+    tx: fromL?W+65:-65,
+    dir: fromL?1:-1,
+    spd, amp, freq, phase, pat, aDir,
+    wA:0,                         // wing angle
+    state:'fly',                  // fly|hit|fall|dead|gone
+    vy:0, vx:0, fallT:0,
+    erratic: type.erratic,
+    id: Math.random()
+  });
+  ducksSpawned++;
+  snd.quack(rnd(0.8,1.25));
+}
+
+function updateDuck(d, dt){
+  if(d.state==='dead'||d.state==='gone') return;
+  const dtS = dt/1000;
+
+  if(d.state==='fly'){
+    const step = d.spd*dtS;
+    d.x += d.dir*step;
+    const progress = Math.abs(d.x-d.sx)/Math.abs(d.tx-d.sx);
+
+    if(d.pat==='sine'){
+      d.y = d.sy + Math.sin(progress*Math.PI*2*d.freq + d.phase)*d.amp;
+    } else {
+      d.y = d.sy + Math.sin(progress*Math.PI)*d.amp*d.aDir;
+    }
+    if(d.erratic && Math.random()<0.06) d.y += rnd(-25,25);
+    d.y = clamp(d.y, H*0.04, H*0.64);
+    d.wA = Math.sin(Date.now()*0.016)*0.55;
+
+    if((d.dir>0&&d.x>W+80)||(d.dir<0&&d.x<-80)){
+      d.state='gone';
+      ducksHit; // no change
+      combo=0; updateHUD();
+    }
+  } else if(d.state==='fall'){
+    d.vy += 640*dtS;
+    d.x  += d.vx*dtS;
+    d.y  += d.vy*dtS;
+    d.fallT -= dt;
+    d.wA = Math.PI*0.5;
+    if(d.y>H+80) d.state='dead';
+  }
+}
+
+function drawDuck(d){
+  if(d.state==='dead'||d.state==='gone') return;
+  const T = d.type;
+  const sc = 1.35;
+  ctx.save();
+  ctx.translate(d.x, d.y);
+  if(d.state==='fall') ctx.rotate(1.4);
+  if(d.dir<0) ctx.scale(-1,1);
+
+  // wing (behind body)
+  ctx.save();
+  ctx.rotate(d.wA);
+  ctx.fillStyle = T.wing;
+  ctx.beginPath();
+  ctx.ellipse(-3*sc, -5*sc, 17*sc, 6*sc, -0.25, 0, Math.PI);
+  ctx.fill();
+  ctx.restore();
+
+  // body
+  ctx.fillStyle = T.body;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 22*sc, 11*sc, 0.15, 0, Math.PI*2);
+  ctx.fill();
+
+  // tail
+  ctx.fillStyle = T.wing;
+  ctx.beginPath();
+  ctx.moveTo(-20*sc, 0);
+  ctx.lineTo(-31*sc, -7*sc);
+  ctx.lineTo(-29*sc,  5*sc);
+  ctx.closePath();
+  ctx.fill();
+
+  // head
+  ctx.fillStyle = T.head;
+  ctx.beginPath();
+  ctx.arc(17*sc, -8*sc, 9*sc, 0, Math.PI*2);
+  ctx.fill();
+
+  // beak
+  ctx.fillStyle = T.beak;
+  ctx.beginPath();
+  ctx.moveTo(25*sc, -8*sc);
+  ctx.lineTo(34*sc, -5.5*sc);
+  ctx.lineTo(25*sc, -3*sc);
+  ctx.closePath();
+  ctx.fill();
+
+  // eye
+  ctx.fillStyle='#000';
+  ctx.beginPath(); ctx.arc(20*sc,-10*sc,2.2*sc,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#fff';
+  ctx.beginPath(); ctx.arc(20.7*sc,-10.8*sc,0.9*sc,0,Math.PI*2); ctx.fill();
+
+  ctx.restore();
+}
+
+// ── Particles ─────────────────────────────────────────────────────────────────
+function feathers(x,y,type){
+  for(let i=0;i<14;i++){
+    const a=rnd(0,Math.PI*2), sp=rnd(55,170);
+    parts.push({
+      x,y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp-70,
+      ay:220, life:1, dec:rnd(0.55,0.9),
+      sz:rnd(2.5,5.5), col:type.wing,
+      ang:rnd(0,Math.PI*2), spin:rnd(-7,7), T:'f'
+    });
+  }
+}
+
+function muzzle(x,y){
+  for(let i=0;i<10;i++){
+    const a=rnd(0,Math.PI*2), sp=rnd(25,90);
+    parts.push({
+      x,y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp,
+      ay:0, life:1, dec:rnd(4,7),
+      sz:rnd(1.5,4), col:i<5?'#f39c12':'#fff8a0', T:'c'
+    });
+  }
+}
+
+function mkReticle(x,y,hit){
+  reticles.push({x,y,life:1,hit,sz:28,dec:2.8});
+}
+
+function popText(x,y,txt){
+  parts.push({x,y,vx:0,vy:-55,ay:0,life:1.4,dec:1.1,txt,T:'t'});
+}
+
+function updateParts(dt){
+  const s=dt/1000;
+  parts=parts.filter(p=>p.life>0);
+  for(const p of parts){
+    p.x+=p.vx*s; p.y+=p.vy*s;
+    p.vy+=(p.ay||0)*s;
+    if(p.T==='f') p.vx*=0.97;
+    if(p.ang!==undefined) p.ang+=p.spin*s;
+    p.life-=p.dec*s;
+  }
+  reticles=reticles.filter(r=>r.life>0);
+  for(const r of reticles) r.life-=r.dec*(dt/1000);
+}
+
+function drawParts(){
+  for(const p of parts){
+    const a=Math.max(0,p.life);
+    ctx.save(); ctx.globalAlpha=a;
+    if(p.T==='f'){
+      ctx.translate(p.x,p.y); ctx.rotate(p.ang||0);
+      ctx.fillStyle=p.col;
+      ctx.beginPath(); ctx.ellipse(0,0,p.sz*0.35,p.sz,0,0,Math.PI*2); ctx.fill();
+    } else if(p.T==='c'){
+      ctx.fillStyle=p.col;
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.sz,0,Math.PI*2); ctx.fill();
+    } else if(p.T==='t'){
+      ctx.font="10px 'Press Start 2P',monospace";
+      ctx.fillStyle='#f1c40f';
+      ctx.textAlign='center';
+      ctx.textBaseline='middle';
+      ctx.fillText(p.txt,p.x,p.y);
+    }
+    ctx.restore();
+  }
+  for(const r of reticles){
+    const a=Math.max(0,r.life);
+    ctx.save(); ctx.globalAlpha=a;
+    ctx.strokeStyle=r.hit?'#a8e063':'#e74c3c';
+    ctx.lineWidth=2.5;
+    const rs=r.sz*(2-r.life);
+    ctx.beginPath(); ctx.arc(r.x,r.y,rs,0,Math.PI*2); ctx.stroke();
+    const len=r.sz*0.55;
+    ctx.beginPath();
+    ctx.moveTo(r.x-len,r.y); ctx.lineTo(r.x+len,r.y);
+    ctx.moveTo(r.x,r.y-len); ctx.lineTo(r.x,r.y+len);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// ── Background ────────────────────────────────────────────────────────────────
+function drawBG(){
+  // sky gradient
+  const sky = ctx.createLinearGradient(0,0,0,H*0.76);
+  sky.addColorStop(0,   '#05051e');
+  sky.addColorStop(0.45,'#0f1450');
+  sky.addColorStop(0.78,'#a03020');
+  sky.addColorStop(1,   '#d4600a');
+  ctx.fillStyle=sky; ctx.fillRect(0,0,W,H*0.76);
+
+  // horizon glow
+  const glow=ctx.createRadialGradient(W*0.5,H*0.76,0,W*0.5,H*0.76,W*0.6);
+  glow.addColorStop(0,'rgba(230,130,0,0.22)');
+  glow.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=glow; ctx.fillRect(0,0,W,H*0.76);
+
+  // water strip
+  const wat=ctx.createLinearGradient(0,H*0.73,0,H*0.78);
+  wat.addColorStop(0,'#07103a');
+  wat.addColorStop(1,'#050c28');
+  ctx.fillStyle=wat; ctx.fillRect(0,H*0.73,W,H*0.06);
+
+  // shimmer on water
+  ctx.save(); ctx.globalAlpha=0.18;
+  const t=Date.now()*0.001;
+  for(let i=0;i<6;i++){
+    ctx.fillStyle='#aaccff';
+    ctx.beginPath();
+    ctx.ellipse(W*(0.1+i*0.15)+Math.sin(t+i)*20, H*0.755, rnd(10,30), 2, 0, 0, Math.PI*2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // ground
+  const grd=ctx.createLinearGradient(0,H*0.76,0,H);
+  grd.addColorStop(0,'#163816');
+  grd.addColorStop(1,'#0a1e0a');
+  ctx.fillStyle=grd; ctx.fillRect(0,H*0.76,W,H*0.24);
+
+  // clouds
+  for(const c of clouds){
+    ctx.save(); ctx.globalAlpha=c.a;
+    ctx.fillStyle='#e8e0d0';
+    ctx.beginPath();
+    ctx.arc(c.x,c.y,c.r,0,Math.PI*2);
+    ctx.arc(c.x+c.r*0.75,c.y+c.r*0.2,c.r*0.65,0,Math.PI*2);
+    ctx.arc(c.x-c.r*0.55,c.y+c.r*0.25,c.r*0.55,0,Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawMarsh();
+}
+
+function drawMarsh(){
+  const gy = H*0.76;
+  const T = Date.now()*0.001;
+
+  // ground silhouette bumps
+  ctx.fillStyle='#0a1a08';
+  ctx.beginPath();
+  ctx.moveTo(0,H);
+  ctx.lineTo(0,gy+2);
+  for(let x=0;x<=W;x+=18){
+    ctx.lineTo(x, gy - 4 - Math.abs(Math.sin(x*0.04+1.2))*12);
+  }
+  ctx.lineTo(W,H); ctx.closePath(); ctx.fill();
+
+  // grass blades
+  ctx.strokeStyle='#0c1e0a';
+  for(let i=0;i<12;i++){
+    const gx = W*0.04+(W*0.92/11)*i;
+    for(let j=0;j<4;j++){
+      const bx = gx+(j-1.5)*11;
+      const sw = Math.sin(T*0.9+i*0.7+j)*5;
+      const h  = 45+Math.sin(i*2.3)*20;
+      ctx.lineWidth=2+Math.random()*0.5;
+      ctx.beginPath();
+      ctx.moveTo(bx, gy+4);
+      ctx.quadraticCurveTo(bx+sw*0.5, gy-h*0.5, bx+sw, gy-h);
+      ctx.stroke();
+    }
+  }
+
+  // cattails
+  for(let i=0;i<7;i++){
+    const cx2 = W*0.07+(W*0.86/6)*i + Math.sin(i*77)*18;
+    const sw  = Math.sin(T*0.8+i*1.1)*5;
+    const ht  = 55+Math.sin(i*1.8)*20;
+    // stem
+    ctx.strokeStyle='#162810'; ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(cx2+sw, gy+2);
+    ctx.lineTo(cx2+sw*0.4, gy-ht);
+    ctx.stroke();
+    // head
+    ctx.fillStyle='#2a1400';
+    ctx.beginPath();
+    ctx.ellipse(cx2+sw*0.4, gy-ht, 4, 13, 0.05, 0, Math.PI*2);
+    ctx.fill();
+    // small leaf
+    ctx.strokeStyle='#162810'; ctx.lineWidth=1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx2+sw*0.6, gy-ht*0.5);
+    ctx.quadraticCurveTo(cx2+sw*0.6+14, gy-ht*0.5-10, cx2+sw*0.6+8, gy-ht*0.5-22);
+    ctx.stroke();
+  }
+}
+
+// ── HUD ───────────────────────────────────────────────────────────────────────
+function updateHUD(){
+  document.getElementById('hud-round').textContent = `RND ${round}`;
+  document.getElementById('hud-score').textContent  = score;
+  document.getElementById('hud-hi').textContent     = `HI:${hiScore}`;
+  let h='';
+  for(let i=0;i<AMMO_MAX;i++)
+    h+=`<span class="bullet${i<ammo?'':' empty'}"></span>`;
+  document.getElementById('ammo-disp').innerHTML=h;
+  const cd=document.getElementById('combo-txt');
+  if(combo>=2){
+    cd.textContent=`${Math.min(combo,3)}x COMBO!`;
+    cd.style.color=combo>=3?'#f1c40f':'#a8e063';
+  } else { cd.textContent=''; }
+}
+
+// ── Input ─────────────────────────────────────────────────────────────────────
+function shoot(sx,sy){
+  if(GS!=='playing') return;
+  initAC();
+  if(ammo<=0){ snd.miss(); return; }
+  ammo--; shotsFired++;
+  muzzle(sx,sy);
+  snd.shoot();
+
+  // find closest duck in range
+  let best=null, bestD=Infinity;
+  for(const d of ducks){
+    if(d.state!=='fly') continue;
+    const dx=d.x-sx, dy=d.y-sy;
+    const dist=Math.sqrt(dx*dx+dy*dy);
+    if(dist<bestD && dist<HIT_R){ bestD=dist; best=d; }
+  }
+
+  if(best){
+    best.state='fall';
+    best.vx=best.dir*25;
+    best.vy=-190;
+    best.fallT=800;
+    combo++;
+    const mult=Math.min(combo,3);
+    const pts=best.type.pts*mult;
+    score+=pts; ducksHit++;
+    if(score>hiScore){ hiScore=score; localStorage.setItem('dh2_hi',hiScore); }
+    feathers(best.x,best.y,best.type);
+    snd.hit();
+    popText(best.x,best.y-22,`+${pts}${mult>1?` ×${mult}`:''}`);
+    mkReticle(sx,sy,true);
+  } else {
+    combo=0;
+    shakeT=0.28;
+    snd.miss();
+    mkReticle(sx,sy,false);
+  }
+
+  if(ammo<=0) reloadT=700;
+  updateHUD();
+}
+
+CV.addEventListener('touchstart', e=>{
+  e.preventDefault();
+  const r=CV.getBoundingClientRect(), t=e.changedTouches[0];
+  shoot(t.clientX-r.left, t.clientY-r.top);
+},{passive:false});
+CV.addEventListener('mousedown', e=>{
+  const r=CV.getBoundingClientRect();
+  shoot(e.clientX-r.left, e.clientY-r.top);
+});
+
+// ── Screens ───────────────────────────────────────────────────────────────────
+const SCREENS=['scr-start','scr-round','scr-over','scr-win'];
+function showScreen(id){
+  SCREENS.forEach(s=>document.getElementById(s).classList.toggle('hidden',s!==id));
+}
+
+document.getElementById('scr-start').addEventListener('click', startGame);
+document.getElementById('scr-start').addEventListener('touchstart', e=>{e.preventDefault();startGame();},{passive:false});
+document.getElementById('scr-round').addEventListener('click', onRoundTap);
+document.getElementById('scr-round').addEventListener('touchstart', e=>{e.preventDefault();onRoundTap();},{passive:false});
+document.getElementById('btn-over').addEventListener('click', startGame);
+document.getElementById('btn-win').addEventListener('click', startGame);
+
+// ── Game flow ─────────────────────────────────────────────────────────────────
+function startGame(){
+  initAC();
+  round=1; score=0; combo=0; maxCombo=0;
+  GS='playing';
+  showScreen(null);
+  startRound();
+}
+
+function startRound(){
+  ducks=[]; parts=[]; reticles=[];
+  ducksSpawned=0; ducksHit=0; shotsFired=0;
+  ammo=AMMO_MAX; reloadT=0; combo=0;
+  spawnT=1000;
+  spawnIvl=Math.max(550,1500-(round-1)*160);
+  mkClouds();
+  updateHUD();
+}
+
+function onRoundTap(){
+  if(GS!=='round_end') return;
+  if(!roundPassed){
+    // already transitioning to game over
+    return;
+  }
+  if(round>=TOTAL_ROUNDS){
+    GS='win';
+    document.getElementById('win-score').textContent=score;
+    document.getElementById('win-hi').textContent=hiScore;
+    showScreen('scr-win');
+    snd.win();
+    return;
+  }
+  round++;
+  GS='playing';
+  showScreen(null);
+  startRound();
+}
+
+function endRound(){
+  if(GS!=='playing') return;
+  GS='round_end';
+  roundPassed = ducksHit>=PASS_THRESH;
+  const acc=shotsFired>0?Math.round(ducksHit/shotsFired*100):0;
+  if(roundPassed){
+    score+=Math.round(acc*0.5);
+    if(score>hiScore){hiScore=score;localStorage.setItem('dh2_hi',hiScore);}
+    snd.clear();
+  } else {
+    snd.fail();
+  }
+  document.getElementById('rnd-title').textContent = roundPassed?'ROUND CLEAR!':'ROUND FAILED';
+  document.getElementById('rnd-title').style.color  = roundPassed?'#a8e063':'#e74c3c';
+  document.getElementById('rnd-hits').textContent   = ducksHit;
+  document.getElementById('rnd-acc').textContent    = acc;
+  document.getElementById('rnd-score').textContent  = score;
+  document.getElementById('rnd-tap').textContent    = roundPassed?'TAP TO CONTINUE':'...';
+  showScreen('scr-round');
+
+  if(!roundPassed){
+    setTimeout(()=>{
+      GS='game_over';
+      document.getElementById('over-score').textContent=score;
+      document.getElementById('over-hi').textContent=hiScore;
+      showScreen('scr-over');
+    }, 2200);
+  }
+}
+
+// ── Game loop ──────────────────────────────────────────────────────────────────
+let lastT=0;
+function loop(ts){
+  const dt=Math.min(ts-lastT,50); lastT=ts;
+
+  if(GS==='playing'){
+    // clouds
+    for(const c of clouds){
+      c.x+=c.spd*dt/1000;
+      if(c.x>W+c.r*2) c.x=-c.r*2;
+    }
+    // spawn
+    spawnT-=dt;
+    if(spawnT<=0&&ducksSpawned<DUCKS_PER_ROUND){
+      spawnDuck();
+      spawnT=spawnIvl+rnd(-250,250);
+    }
+    // ammo reload
+    if(reloadT>0){
+      reloadT-=dt;
+      if(reloadT<=0&&ammo<AMMO_MAX){ ammo=AMMO_MAX; updateHUD(); }
+    }
+    // ducks
+    for(const d of ducks) updateDuck(d,dt);
+    // particles
+    updateParts(dt);
+    // shake
+    if(shakeT>0) shakeT-=dt/1000;
+    // round end check
+    if(ducksSpawned>=DUCKS_PER_ROUND){
+      const alive=ducks.filter(d=>d.state==='fly'||d.state==='fall');
+      if(alive.length===0) endRound();
+    }
+  } else {
+    updateParts(dt);
+    for(const c of clouds){
+      c.x+=c.spd*dt/1000;
+      if(c.x>W+c.r*2) c.x=-c.r*2;
+    }
+  }
+
+  // render
+  ctx.save();
+  if(shakeT>0){
+    const sh=shakeT*10;
+    ctx.translate((Math.random()-0.5)*sh,(Math.random()-0.5)*sh);
+  }
+  drawBG();
+  if(GS==='playing'||GS==='round_end'){
+    for(const d of ducks) drawDuck(d);
+    drawParts();
+    // progress bar
+    ctx.save();
+    ctx.font="9px 'Press Start 2P',monospace";
+    ctx.fillStyle='rgba(255,248,225,0.6)';
+    ctx.textAlign='center';
+    ctx.fillText(`${ducksHit} / ${DUCKS_PER_ROUND}`, W/2, H-8);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  requestAnimationFrame(loop);
+}
+
+// ── Title duck animation ───────────────────────────────────────────────────────
+(function(){
+  const tc=document.getElementById('title-duck');
+  const tcx=tc.getContext('2d');
+  const T=DTYPES[0];
+  function draw(){
+    tcx.clearRect(0,0,130,90);
+    const t=Date.now()*0.001;
+    tcx.save();
+    tcx.translate(65+Math.sin(t*1.4)*22, 45+Math.sin(t*2.1)*10);
+    const wA=Math.sin(t*9)*0.5;
+    const sc=1.3;
+    // wing
+    tcx.save(); tcx.rotate(wA);
+    tcx.fillStyle=T.wing;
+    tcx.beginPath(); tcx.ellipse(-3*sc,-5*sc,17*sc,6*sc,-0.25,0,Math.PI); tcx.fill();
+    tcx.restore();
+    // body
+    tcx.fillStyle=T.body;
+    tcx.beginPath(); tcx.ellipse(0,0,22*sc,11*sc,0.15,0,Math.PI*2); tcx.fill();
+    // tail
+    tcx.fillStyle=T.wing;
+    tcx.beginPath(); tcx.moveTo(-20*sc,0); tcx.lineTo(-31*sc,-7*sc); tcx.lineTo(-29*sc,5*sc); tcx.closePath(); tcx.fill();
+    // head
+    tcx.fillStyle=T.head;
+    tcx.beginPath(); tcx.arc(17*sc,-8*sc,9*sc,0,Math.PI*2); tcx.fill();
+    // beak
+    tcx.fillStyle=T.beak;
+    tcx.beginPath(); tcx.moveTo(25*sc,-8*sc); tcx.lineTo(34*sc,-5.5*sc); tcx.lineTo(25*sc,-3*sc); tcx.closePath(); tcx.fill();
+    // eye
+    tcx.fillStyle='#000'; tcx.beginPath(); tcx.arc(20*sc,-10*sc,2.2*sc,0,Math.PI*2); tcx.fill();
+    tcx.fillStyle='#fff'; tcx.beginPath(); tcx.arc(20.7*sc,-10.8*sc,0.9*sc,0,Math.PI*2); tcx.fill();
+    tcx.restore();
+    requestAnimationFrame(draw);
+  }
+  draw();
+})();
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
+round=1; score=0; combo=0; ammo=AMMO_MAX;
+ducks=[]; parts=[]; clouds=[]; reticles=[];
+ducksSpawned=0; ducksHit=0; shotsFired=0;
+mkClouds(); updateHUD();
+showScreen('scr-start');
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
